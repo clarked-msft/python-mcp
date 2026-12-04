@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "legacy-api-mcp"
+version = "0.1.0"
+description = "An Entra-protected MCP skeleton for an isolated legacy API"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "anyio>=4.5,<5",
+    "httpx>=0.28,<1",
+    "mcp>=1.30,<2",
+    "pydantic>=2.11,<3",
+    "pydantic-settings>=2.7,<3",
+    "PyJWT[crypto]>=2.15.1,<3",
+]
+
+[project.scripts]
+legacy-api-mcp = "legacy_api_mcp.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/legacy_api_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]

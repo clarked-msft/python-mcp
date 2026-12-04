@@ -1,0 +1,66 @@
+import ssl
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import httpx
+from mcp.server.auth.settings import AuthSettings
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import AnyHttpUrl
+
+from legacy_api_mcp.auth import EntraTokenVerifier
+from legacy_api_mcp.config import Settings
+from legacy_api_mcp.legacy import LegacyAPI
+from legacy_api_mcp.tools import register_tools
+
+
+def create_server(settings: Settings | None = None) -> FastMCP:
+    settings = settings or Settings()
+    resource = AnyHttpUrl(settings.mcp_resource_url)
+    origin = str(resource).removesuffix("/mcp")
+    allowed_hosts = [f"{resource.host}:{resource.port}"]
+    if resource.port in (80, 443):
+        allowed_hosts.append(resource.host)
+
+    @asynccontextmanager
+    async def lifespan(_: FastMCP) -> AsyncIterator[LegacyAPI]:
+        async with httpx.AsyncClient(
+            base_url=str(settings.legacy_api_base_url),
+            timeout=settings.legacy_api_timeout_seconds,
+            verify=ssl.create_default_context(cafile=settings.legacy_api_ca_bundle),
+            trust_env=False,
+            follow_redirects=False,
+        ) as http:
+            yield LegacyAPI(http)
+
+    server = FastMCP(
+        "Legacy API",
+        host=settings.mcp_host,
+        port=settings.mcp_port,
+        streamable_http_path="/mcp",
+        stateless_http=True,
+        json_response=True,
+        token_verifier=EntraTokenVerifier(settings),
+        auth=AuthSettings(
+            issuer_url=AnyHttpUrl(settings.entra_authority_url),
+            resource_server_url=resource,
+            required_scopes=settings.entra_required_scopes,
+            validate_token_resource=False,  # Entra's aud is validated against ENTRA_AUDIENCE.
+        ),
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=allowed_hosts,
+            allowed_origins=[origin],
+        ),
+        lifespan=lifespan,
+    )
+    register_tools(server)
+    return server
+
+
+def main() -> None:
+    create_server().run(transport="streamable-http")
+
+
+if __name__ == "__main__":
+    main()

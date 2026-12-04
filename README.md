@@ -1,0 +1,194 @@
+# Legacy API MCP skeleton
+
+A Python **Streamable HTTP** MCP server at `/mcp`, protected by Microsoft Entra
+access tokens. Implement your legacy calls in `src/legacy_api_mcp/legacy.py` and
+register additional tools in `src/legacy_api_mcp/tools.py`.
+
+No public-cloud identity endpoints are hardcoded. Authentication is mandatory;
+this skeleton uses delegated user scopes, not app-only tokens. It uses the official
+MCP Python SDK's v1 API, with resolved dependencies in `uv.lock` and a hashed
+runtime dependency export in `requirements.txt`.
+
+## Run locally
+
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+
+```bash
+cp .env.example .env
+# Edit .env and supply your environment's public signing keys as described below.
+uv sync --frozen
+uv run --frozen legacy-api-mcp
+```
+
+The default listener is `127.0.0.1:8000`. Configuration comes from environment
+variables or `.env` in the working directory; environment variables take precedence.
+Keep `.env`, internal certificates, and signing-key snapshots out of source control.
+
+## Entra configuration
+
+In **your environment's** Entra administration interface:
+
+1. Register an API application for this MCP server. For v2 tokens, configure the
+   API to request access-token version 2. Expose a delegated scope such as
+   `api://<api-app-id>/access_as_user`.
+2. Register or reuse a client application, grant it that delegated permission,
+   and obtain the required consent. Configure the client's redirect URI for its
+   authorization-code/PKCE flow, or enable device-code/public-client flow where
+   your environment supports it. The API server needs **no client secret** to
+   validate tokens.
+3. Configure the MCP client with that registered client ID, your local authority,
+   and the full delegated scope. Send the resulting **API access token** as
+   `Authorization: Bearer <token>` on every MCP HTTP request. Do not send an ID
+   token, a Graph token, or a token intended for the legacy API.
+
+Set these values in `.env` (the example uses deliberately non-routable names):
+
+| Setting | Meaning |
+| --- | --- |
+| `ENTRA_TENANT_ID` | Exact tenant GUID expected in `tid` |
+| `ENTRA_AUTHORITY_URL` | Authorization-server identifier advertised in MCP metadata; for v2, usually `https://<identity-host>/<tenant>/v2.0` |
+| `ENTRA_ISSUER` | Exact `issuer` from your trusted OpenID configuration, matching JWT `iss`, including any trailing slash |
+| `ENTRA_AUDIENCE` | Exact API token `aud`; usually the API application GUID for v2, not the client application's ID |
+| `ENTRA_REQUIRED_SCOPES` | Nonempty JSON array of delegated scopes, e.g. `["api://<api-app-id>/access_as_user"]`; **all** are required |
+| `ENTRA_JWKS_FILE` / `ENTRA_JWKS_URL` | Exactly one source of trusted public signing keys |
+| `ENTRA_CA_BUNDLE` | Optional PEM trust bundle for the HTTPS JWKS connection |
+| `ENTRA_JWKS_CACHE_SECONDS` | Online JWKS cache lifetime, default 300 seconds |
+| `MCP_RESOURCE_URL` | Client-visible endpoint URL, ending in `/mcp` |
+| `MCP_HOST` / `MCP_PORT` | Bind address and port, default `127.0.0.1:8000` |
+| `LEGACY_API_BASE_URL` | Legacy API root, preferably ending in `/` |
+| `LEGACY_API_TIMEOUT_SECONDS` | Legacy request timeout, default 30 seconds |
+| `LEGACY_API_CA_BUNDLE` | Optional PEM trust bundle for legacy HTTPS requests |
+
+Read the issuer and `jwks_uri` from the trusted OpenID configuration published by
+your tenant/cloud. Do not derive trusted configuration from an unverified token.
+The authority advertised to clients and the exact JWT issuer are separate settings
+because sovereign/private deployments and v1 token issuers can differ. The verifier
+supports RS256 tokens with `azp` (v2) or `appid` (v1), but you must set the matching
+issuer and audience explicitly. Entra's `scp` contains short names; a configured
+scope ending in `/access_as_user` is matched to `access_as_user` after audience,
+issuer, tenant, signature, expiration, and not-before validation.
+
+The server publishes OAuth protected-resource metadata at
+`/.well-known/oauth-protected-resource/mcp`, and unauthenticated requests receive
+a `401` discovery challenge. It is a **resource server**, not an OAuth proxy or an
+authorization server: it does not register clients dynamically or implement a login
+page. Use an MCP client that supports a pre-registered Entra client, or supplies
+externally acquired bearer tokens. Metadata discovery alone does not guarantee
+automatic Entra sign-in with every MCP client.
+
+### Offline signing-key mode
+
+Obtain the JWKS JSON from your environment's trusted Entra `jwks_uri` through an
+approved transfer path. Copy the complete **public** key set (including `kid`,
+`kty`, `n`, and `e`) to `config/entra-jwks.json`:
+
+```bash
+mkdir -p config
+# Transfer the trusted JWKS document here; do not generate replacement identity keys.
+```
+
+Set `ENTRA_JWKS_FILE=./config/entra-jwks.json` and leave `ENTRA_JWKS_URL` unset.
+The server loads keys at startup and performs **no discovery, JWKS fetch, token
+introspection, or other identity-network requests**. Protect the file's integrity.
+Refresh it through your approved process when signing keys rotate, keeping needed
+overlapping keys, then restart **all** server workers. Unknown keys fail closed.
+
+Offline verification does not make token acquisition offline: clients must reach
+your environment's Entra authorization/token endpoints to obtain or refresh tokens.
+Existing tokens work only until expiry. JWT validation does not detect revocation
+before expiry; keep system clocks synchronized.
+
+### Reachable identity-service mode
+
+Unset `ENTRA_JWKS_FILE` and set `ENTRA_JWKS_URL` to your environment's trusted
+HTTPS `jwks_uri`. Keys are fetched on demand, cached, and refreshed on an unknown
+key ID, with a 30-second refresh cooldown to limit untrusted requests. A newly
+rotated key may be rejected until that cooldown ends. Fetches time out after five seconds.
+Unavailable keys reject the token;
+there is no fallback to another cloud or unsigned tokens. An internal CA bundle
+can be supplied without disabling TLS verification.
+
+## Implement the tools
+
+The supplied `get_record` tool intentionally returns an MCP tool error until its
+adapter is implemented. Replace `LegacyAPI.get_record`, for example:
+
+```python
+from urllib.parse import quote
+
+
+async def get_record(self, record_id: str) -> dict:
+    response = await self.http.get(f"records/{quote(record_id, safe='')}")
+    response.raise_for_status()
+    return response.json()
+```
+
+The shared async HTTP client has the configured base URL, timeout, and CA bundle;
+redirects and environment-derived proxies are disabled. Keep request paths relative
+to preserve the base URL's `/api/` prefix. Adapt the request and response shape to
+your API. Keep URLs server-controlled rather than accepting arbitrary URLs as tool
+arguments. Add legacy credentials separately if needed: **never forward the MCP
+bearer token to the legacy API**. Expected HTTP failures are converted into generic
+tool errors instead of exposing upstream response bodies.
+
+Add tools to `register_tools` using the existing typed-argument and lifespan-context
+pattern. `get_access_token()` from `mcp.server.auth.middleware.auth_context` is
+available inside authenticated tool calls if you need subject/client identity for
+additional per-user authorization. The current scope gate grants every authorized
+caller access to all registered tools; implement finer legacy resource permissions
+where necessary.
+
+For network deployment, terminate HTTPS at a trusted reverse proxy and set
+`MCP_RESOURCE_URL` to the external HTTPS URL. Set `MCP_HOST=0.0.0.0` only when
+network access is intended. Preserve the external `Host` header and the
+`Authorization` header when proxying to `/mcp`; the external host/origin are
+explicitly allowlisted for DNS-rebinding protection. Restrict direct backend access.
+Do not log bearer tokens at the proxy or application layer.
+
+## Transfer and install without internet access
+
+Prepare on a connected machine with the **same Python minor version, OS, and
+architecture** as the target, including compatible system libraries. `uv.lock`
+pins the development environment; `requirements.txt` pins runtime packages with
+hashes. After changing dependencies, regenerate both before preparing the bundle:
+
+```bash
+uv lock
+uv export --frozen --no-dev --no-emit-project --format requirements-txt -o requirements.txt
+uv build --wheel
+mkdir -p wheelhouse
+python -m pip download --only-binary=:all: --require-hashes -r requirements.txt -d wheelhouse
+cp dist/legacy_api_mcp-0.1.0-py3-none-any.whl wheelhouse/
+```
+
+Transfer the project (including your implemented tools), `requirements.txt`, and
+`wheelhouse/` using your approved process. Transfer `.env`, trusted CA bundles,
+and the JWKS file separately as needed. On the isolated machine, use its existing
+Python installation with `venv` and `pip` available; **uv is not required**:
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install --no-index --find-links=wheelhouse --require-hashes -r requirements.txt
+.venv/bin/python -m pip install --no-index --no-deps wheelhouse/legacy_api_mcp-0.1.0-py3-none-any.whl
+.venv/bin/legacy-api-mcp
+```
+
+Rebuild and transfer the project wheel after implementing or changing tools. No
+compiler, package index, cloud SDK, or build backend is needed on the target.
+
+## Validate
+
+```bash
+uv sync --frozen
+uv run --frozen pytest
+uv run --frozen ruff check .
+uv run --frozen ruff format --check .
+```
+
+Tests generate temporary RSA keys locally and exercise authentication and real MCP
+HTTP requests without contacting Entra or a legacy API. With the server running,
+an unauthenticated request should return `401`:
+
+```bash
+curl -i http://127.0.0.1:8000/mcp
+```
