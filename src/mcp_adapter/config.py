@@ -22,9 +22,9 @@ class Settings(BaseSettings):
     mcp_host: str = "127.0.0.1"
     mcp_port: int = Field(default=8000, ge=1, le=65535)
 
-    legacy_api_base_url: AnyHttpUrl
-    legacy_api_timeout_seconds: float = Field(default=30, gt=0)
-    legacy_api_ca_bundle: Path | None = None
+    downstream_api_base_url: AnyHttpUrl
+    downstream_api_timeout_seconds: float = Field(default=30, gt=0)
+    downstream_api_ca_bundle: Path | None = None
 
     @field_validator("entra_authority_url", "entra_issuer", "entra_jwks_url")
     @classmethod

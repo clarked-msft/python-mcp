@@ -3,8 +3,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from legacy_api_mcp.legacy import LegacyAPI
-from legacy_api_mcp.server import create_server
+from mcp_adapter.downstream import DownstreamAPI
+from mcp_adapter.server import create_server
 
 pytestmark = pytest.mark.anyio
 
@@ -58,7 +58,7 @@ async def test_mcp_initialize_list_and_stub(client, token):
         },
     )
     assert response.status_code == 200
-    assert response.json()["result"]["serverInfo"]["name"] == "Legacy API"
+    assert response.json()["result"]["serverInfo"]["name"] == "MCP Adapter"
     listing = await rpc(client, token(), "tools/list")
     assert listing.status_code == 200
     tools = listing.json()["result"]["tools"]
@@ -69,12 +69,12 @@ async def test_mcp_initialize_list_and_stub(client, token):
     )
     result = response.json()["result"]
     assert result["isError"]
-    assert "Implement LegacyAPI.get_record" in result["content"][0]["text"]
+    assert "Implement DownstreamAPI.get_record" in result["content"][0]["text"]
 
 
 async def test_tool_adapter_success_input_validation_and_http_errors(client, token, monkeypatch):
     adapter = AsyncMock(return_value={"id": "42", "name": "Example"})
-    monkeypatch.setattr(LegacyAPI, "get_record", adapter)
+    monkeypatch.setattr(DownstreamAPI, "get_record", adapter)
     params = {"name": "get_record", "arguments": {"record_id": "42"}}
     result = (await rpc(client, token(), "tools/call", params)).json()["result"]
     assert not result.get("isError", False)
@@ -90,7 +90,7 @@ async def test_tool_adapter_success_input_validation_and_http_errors(client, tok
     adapter.side_effect = httpx.ConnectError("Sensitive internal error details")
     result = (await rpc(client, token(), "tools/call", params)).json()["result"]
     assert result["isError"]
-    assert "The legacy API request failed" in result["content"][0]["text"]
+    assert "The downstream API request failed" in result["content"][0]["text"]
     assert "Sensitive internal" not in str(result)
 
 

@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from legacy_api_mcp.config import Settings
+from mcp_adapter.config import Settings
 
 
 @pytest.mark.parametrize(

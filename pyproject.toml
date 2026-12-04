@@ -3,9 +3,9 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [project]
-name = "legacy-api-mcp"
+name = "mcp-adapter"
 version = "0.1.0"
-description = "An Entra-protected MCP skeleton for an isolated legacy API"
+description = "An Entra-protected Python MCP skeleton for downstream REST APIs"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -18,13 +18,13 @@ dependencies = [
 ]
 
 [project.scripts]
-legacy-api-mcp = "legacy_api_mcp.server:main"
+mcp-adapter = "mcp_adapter.server:main"
 
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/legacy_api_mcp"]
+packages = ["src/mcp_adapter"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

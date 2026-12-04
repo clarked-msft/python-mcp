@@ -8,10 +8,10 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 
-from legacy_api_mcp.auth import EntraTokenVerifier
-from legacy_api_mcp.config import Settings
-from legacy_api_mcp.legacy import LegacyAPI
-from legacy_api_mcp.tools import register_tools
+from mcp_adapter.auth import EntraTokenVerifier
+from mcp_adapter.config import Settings
+from mcp_adapter.downstream import DownstreamAPI
+from mcp_adapter.tools import register_tools
 
 
 def create_server(settings: Settings | None = None) -> FastMCP:
@@ -23,18 +23,18 @@ def create_server(settings: Settings | None = None) -> FastMCP:
         allowed_hosts.append(resource.host)
 
     @asynccontextmanager
-    async def lifespan(_: FastMCP) -> AsyncIterator[LegacyAPI]:
+    async def lifespan(_: FastMCP) -> AsyncIterator[DownstreamAPI]:
         async with httpx.AsyncClient(
-            base_url=str(settings.legacy_api_base_url),
-            timeout=settings.legacy_api_timeout_seconds,
-            verify=ssl.create_default_context(cafile=settings.legacy_api_ca_bundle),
+            base_url=str(settings.downstream_api_base_url),
+            timeout=settings.downstream_api_timeout_seconds,
+            verify=ssl.create_default_context(cafile=settings.downstream_api_ca_bundle),
             trust_env=False,
             follow_redirects=False,
         ) as http:
-            yield LegacyAPI(http)
+            yield DownstreamAPI(http)
 
     server = FastMCP(
-        "Legacy API",
+        "MCP Adapter",
         host=settings.mcp_host,
         port=settings.mcp_port,
         streamable_http_path="/mcp",

@@ -5,7 +5,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from legacy_api_mcp.config import Settings
+from mcp_adapter.config import Settings
 
 TENANT = "00000000-0000-0000-0000-000000000000"
 AUDIENCE = "11111111-1111-1111-1111-111111111111"
@@ -41,7 +41,7 @@ def settings(tmp_path, jwks):
         entra_audience=AUDIENCE,
         entra_required_scopes=[SCOPE],
         entra_jwks_file=path,
-        legacy_api_base_url="https://legacy.example/api/",
+        downstream_api_base_url="https://api.example/api/",
     )
 
 

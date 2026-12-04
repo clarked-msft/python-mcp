@@ -1,8 +1,9 @@
-# Legacy API MCP skeleton
+# MCP Adapter
 
 A Python **Streamable HTTP** MCP server at `/mcp`, protected by Microsoft Entra
-access tokens. Implement your legacy calls in `src/legacy_api_mcp/legacy.py` and
-register additional tools in `src/legacy_api_mcp/tools.py`.
+access tokens, for calling a downstream REST API. Implement your API calls in
+`src/mcp_adapter/downstream.py` and register additional tools in
+`src/mcp_adapter/tools.py`.
 
 No public-cloud identity endpoints are hardcoded. Authentication is mandatory;
 this skeleton uses delegated user scopes, not app-only tokens. It uses the official
@@ -17,7 +18,7 @@ Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 cp .env.example .env
 # Edit .env and supply your environment's public signing keys as described below.
 uv sync --frozen
-uv run --frozen legacy-api-mcp
+uv run --frozen mcp-adapter
 ```
 
 The default listener is `127.0.0.1:8000`. Configuration comes from environment
@@ -39,7 +40,7 @@ In **your environment's** Entra administration interface:
 3. Configure the MCP client with that registered client ID, your local authority,
    and the full delegated scope. Send the resulting **API access token** as
    `Authorization: Bearer <token>` on every MCP HTTP request. Do not send an ID
-   token, a Graph token, or a token intended for the legacy API.
+   token, a Graph token, or a token intended for the downstream API.
 
 Set these values in `.env` (the example uses deliberately non-routable names):
 
@@ -55,9 +56,9 @@ Set these values in `.env` (the example uses deliberately non-routable names):
 | `ENTRA_JWKS_CACHE_SECONDS` | Online JWKS cache lifetime, default 300 seconds |
 | `MCP_RESOURCE_URL` | Client-visible endpoint URL, ending in `/mcp` |
 | `MCP_HOST` / `MCP_PORT` | Bind address and port, default `127.0.0.1:8000` |
-| `LEGACY_API_BASE_URL` | Legacy API root, preferably ending in `/` |
-| `LEGACY_API_TIMEOUT_SECONDS` | Legacy request timeout, default 30 seconds |
-| `LEGACY_API_CA_BUNDLE` | Optional PEM trust bundle for legacy HTTPS requests |
+| `DOWNSTREAM_API_BASE_URL` | Downstream REST API root, preferably ending in `/` |
+| `DOWNSTREAM_API_TIMEOUT_SECONDS` | Downstream request timeout, default 30 seconds |
+| `DOWNSTREAM_API_CA_BUNDLE` | Optional PEM trust bundle for downstream HTTPS requests |
 
 Read the issuer and `jwks_uri` from the trusted OpenID configuration published by
 your tenant/cloud. Do not derive trusted configuration from an unverified token.
@@ -111,7 +112,7 @@ can be supplied without disabling TLS verification.
 ## Implement the tools
 
 The supplied `get_record` tool intentionally returns an MCP tool error until its
-adapter is implemented. Replace `LegacyAPI.get_record`, for example:
+adapter is implemented. Replace `DownstreamAPI.get_record`, for example:
 
 ```python
 from urllib.parse import quote
@@ -127,15 +128,15 @@ The shared async HTTP client has the configured base URL, timeout, and CA bundle
 redirects and environment-derived proxies are disabled. Keep request paths relative
 to preserve the base URL's `/api/` prefix. Adapt the request and response shape to
 your API. Keep URLs server-controlled rather than accepting arbitrary URLs as tool
-arguments. Add legacy credentials separately if needed: **never forward the MCP
-bearer token to the legacy API**. Expected HTTP failures are converted into generic
+arguments. Add downstream credentials separately if needed: **never forward the MCP
+bearer token to the downstream API**. Expected HTTP failures are converted into generic
 tool errors instead of exposing upstream response bodies.
 
 Add tools to `register_tools` using the existing typed-argument and lifespan-context
 pattern. `get_access_token()` from `mcp.server.auth.middleware.auth_context` is
 available inside authenticated tool calls if you need subject/client identity for
 additional per-user authorization. The current scope gate grants every authorized
-caller access to all registered tools; implement finer legacy resource permissions
+caller access to all registered tools; implement finer downstream resource permissions
 where necessary.
 
 For network deployment, terminate HTTPS at a trusted reverse proxy and set
@@ -158,7 +159,7 @@ uv export --frozen --no-dev --no-emit-project --format requirements-txt -o requi
 uv build --wheel
 mkdir -p wheelhouse
 python -m pip download --only-binary=:all: --require-hashes -r requirements.txt -d wheelhouse
-cp dist/legacy_api_mcp-0.1.0-py3-none-any.whl wheelhouse/
+cp dist/mcp_adapter-0.1.0-py3-none-any.whl wheelhouse/
 ```
 
 Transfer the project (including your implemented tools), `requirements.txt`, and
@@ -169,8 +170,8 @@ Python installation with `venv` and `pip` available; **uv is not required**:
 ```bash
 python -m venv .venv
 .venv/bin/python -m pip install --no-index --find-links=wheelhouse --require-hashes -r requirements.txt
-.venv/bin/python -m pip install --no-index --no-deps wheelhouse/legacy_api_mcp-0.1.0-py3-none-any.whl
-.venv/bin/legacy-api-mcp
+.venv/bin/python -m pip install --no-index --no-deps wheelhouse/mcp_adapter-0.1.0-py3-none-any.whl
+.venv/bin/mcp-adapter
 ```
 
 Rebuild and transfer the project wheel after implementing or changing tools. No
@@ -181,7 +182,7 @@ compiler, package index, cloud SDK, or build backend is needed on the target.
 Build on a connected machine for the target container platform:
 
 ```bash
-docker build -t legacy-api-mcp:0.1.0 .
+docker build -t mcp-adapter:0.1.0 .
 ```
 
 The multi-stage image installs the hashed runtime requirements, runs as UID/GID
@@ -194,13 +195,13 @@ Keep the configured `.env` and trusted identity files outside the image. From th
 project directory, with `config/entra-jwks.json` present:
 
 ```bash
-docker run --rm --name legacy-api-mcp \
+docker run --rm --name mcp-adapter \
   --env-file .env \
   -e MCP_HOST=0.0.0.0 \
   -e ENTRA_JWKS_FILE=/app/config/entra-jwks.json \
   --mount type=bind,src="$(pwd)/config",dst=/app/config,readonly \
   -p 127.0.0.1:8000:8000 \
-  legacy-api-mcp:0.1.0
+  mcp-adapter:0.1.0
 ```
 
 Use the **unquoted** JSON array syntax shown in `.env.example` for
@@ -215,9 +216,9 @@ configuration described above rather than exposing cleartext HTTP publicly.
 Transfer the built image into the air gap using your approved process:
 
 ```bash
-docker image save -o legacy-api-mcp-0.1.0.tar legacy-api-mcp:0.1.0
+docker image save -o mcp-adapter-0.1.0.tar mcp-adapter:0.1.0
 # On the isolated machine:
-docker image load -i legacy-api-mcp-0.1.0.tar
+docker image load -i mcp-adapter-0.1.0.tar
 ```
 
 Transfer `.env` and `config/` separately. Rebuild and transfer the image after
@@ -235,7 +236,7 @@ uv run --frozen ruff format --check .
 ```
 
 Tests generate temporary RSA keys locally and exercise authentication and real MCP
-HTTP requests without contacting Entra or a legacy API. With the server running,
+HTTP requests without contacting Entra or a downstream API. With the server running,
 an unauthenticated request should return `401`:
 
 ```bash

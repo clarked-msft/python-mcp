@@ -32,4 +32,4 @@ COPY --from=builder /opt/venv /opt/venv
 USER 10001:10001
 EXPOSE 8000
 
-ENTRYPOINT ["legacy-api-mcp"]
+ENTRYPOINT ["mcp-adapter"]

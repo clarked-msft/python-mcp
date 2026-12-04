@@ -7,7 +7,7 @@ import jwt
 from jwt import PyJWKClient, PyJWKSet
 from mcp.server.auth.provider import AccessToken
 
-from legacy_api_mcp.config import Settings
+from mcp_adapter.config import Settings
 
 logger = logging.getLogger(__name__)
 

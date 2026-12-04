@@ -9,7 +9,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from legacy_api_mcp.auth import EntraTokenVerifier
+from mcp_adapter.auth import EntraTokenVerifier
 
 
 @pytest.mark.anyio
