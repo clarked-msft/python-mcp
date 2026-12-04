@@ -6,6 +6,7 @@ __pycache__/
 .ruff_cache/
 dist/
 wheelhouse/
+legacy-api-mcp-*.tar
 *.egg-info/
 config/*.json
 config/*.pem

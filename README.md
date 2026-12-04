@@ -176,6 +176,55 @@ python -m venv .venv
 Rebuild and transfer the project wheel after implementing or changing tools. No
 compiler, package index, cloud SDK, or build backend is needed on the target.
 
+## Docker
+
+Build on a connected machine for the target container platform:
+
+```bash
+docker build -t legacy-api-mcp:0.1.0 .
+```
+
+The multi-stage image installs the hashed runtime requirements, runs as UID/GID
+`10001:10001`, and binds to port 8000 inside the container. Override the base image
+with `--build-arg PYTHON_IMAGE=<internal-registry>/python:3.13-slim-bookworm` if
+needed. Image builds require access to the base image, Python packages, and build
+backend; running the built image in offline-JWKS mode does not.
+
+Keep the configured `.env` and trusted identity files outside the image. From the
+project directory, with `config/entra-jwks.json` present:
+
+```bash
+docker run --rm --name legacy-api-mcp \
+  --env-file .env \
+  -e MCP_HOST=0.0.0.0 \
+  -e ENTRA_JWKS_FILE=/app/config/entra-jwks.json \
+  --mount type=bind,src="$(pwd)/config",dst=/app/config,readonly \
+  -p 127.0.0.1:8000:8000 \
+  legacy-api-mcp:0.1.0
+```
+
+Use the **unquoted** JSON array syntax shown in `.env.example` for
+`ENTRA_REQUIRED_SCOPES`: Docker's `--env-file` does not strip surrounding shell
+quotes. Keep `ENTRA_JWKS_URL` unset in offline mode. Mounted keys/CA bundles must
+be readable by UID 10001; map any configured CA paths to their container paths.
+`MCP_RESOURCE_URL` remains the client-visible URL, not the container bind address.
+The explicit `MCP_HOST` override prevents the local `.env` loopback default from
+making the container unreachable. For remote clients, use the HTTPS reverse-proxy
+configuration described above rather than exposing cleartext HTTP publicly.
+
+Transfer the built image into the air gap using your approved process:
+
+```bash
+docker image save -o legacy-api-mcp-0.1.0.tar legacy-api-mcp:0.1.0
+# On the isolated machine:
+docker image load -i legacy-api-mcp-0.1.0.tar
+```
+
+Transfer `.env` and `config/` separately. Rebuild and transfer the image after
+changing tool implementations. `.dockerignore` excludes local configuration,
+signing-key snapshots, credentials, virtual environments, and wheel bundles from
+the build context.
+
 ## Validate
 
 ```bash
