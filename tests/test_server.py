@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
+from mcp_adapter.active_directory import ActiveDirectory, DirectoryError
 from mcp_adapter.downstream import DownstreamAPI
 from mcp_adapter.server import create_server
 
@@ -62,7 +63,11 @@ async def test_mcp_initialize_list_and_stub(client, token):
     listing = await rpc(client, token(), "tools/list")
     assert listing.status_code == 200
     tools = listing.json()["result"]["tools"]
-    assert [tool["name"] for tool in tools] == ["get_record"]
+    assert [tool["name"] for tool in tools] == [
+        "get_record",
+        "get_ad_user",
+        "get_ad_user_attributes",
+    ]
     assert tools[0]["inputSchema"]["required"] == ["record_id"]
     response = await rpc(
         client, token(), "tools/call", {"name": "get_record", "arguments": {"record_id": "42"}}
@@ -92,6 +97,40 @@ async def test_tool_adapter_success_input_validation_and_http_errors(client, tok
     assert result["isError"]
     assert "The downstream API request failed" in result["content"][0]["text"]
     assert "Sensitive internal" not in str(result)
+
+
+async def test_ad_tools_and_validation(client, token, monkeypatch):
+    lookup = AsyncMock(
+        return_value={
+            "distinguished_name": "CN=User,DC=example,DC=com",
+            "attributes": {"mail": ["user@example.com"]},
+        }
+    )
+    monkeypatch.setattr(ActiveDirectory, "get_user", lookup)
+    params = {
+        "name": "get_ad_user_attributes",
+        "arguments": {"identity": "user", "attributes": ["mail"]},
+    }
+    result = (await rpc(client, token(), "tools/call", params)).json()["result"]
+    assert not result.get("isError", False)
+    assert result["structuredContent"]["attributes"]["mail"] == ["user@example.com"]
+    lookup.assert_awaited_once_with("user", ["mail"])
+
+    params["arguments"]["attributes"] = ["mail)(objectClass=*"]
+    result = (await rpc(client, token(), "tools/call", params)).json()["result"]
+    assert result["isError"]
+    assert lookup.await_count == 1
+
+    params["arguments"].pop("attributes")
+    result = (await rpc(client, token(), "tools/call", params)).json()["result"]
+    assert not result.get("isError", False)
+    lookup.assert_awaited_with("user", ["*"])
+
+    params = {"name": "get_ad_user", "arguments": {"identity": "user"}}
+    lookup.side_effect = DirectoryError("Active Directory user not found")
+    result = (await rpc(client, token(), "tools/call", params)).json()["result"]
+    assert result["isError"]
+    assert "user not found" in result["content"][0]["text"]
 
 
 async def test_untrusted_host_is_rejected(client, token):

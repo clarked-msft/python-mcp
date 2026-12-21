@@ -1,6 +1,7 @@
 import ssl
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 
 import httpx
 from mcp.server.auth.settings import AuthSettings
@@ -8,10 +9,17 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
 
+from mcp_adapter.active_directory import ActiveDirectory
 from mcp_adapter.auth import EntraTokenVerifier
 from mcp_adapter.config import Settings
 from mcp_adapter.downstream import DownstreamAPI
 from mcp_adapter.tools import register_tools
+
+
+@dataclass
+class ServerContext:
+    downstream: DownstreamAPI
+    active_directory: ActiveDirectory
 
 
 def create_server(settings: Settings | None = None) -> FastMCP:
@@ -23,15 +31,15 @@ def create_server(settings: Settings | None = None) -> FastMCP:
         allowed_hosts.append(resource.host)
 
     @asynccontextmanager
-    async def lifespan(_: FastMCP) -> AsyncIterator[DownstreamAPI]:
+    async def lifespan(_: FastMCP) -> AsyncIterator[ServerContext]:
         async with httpx.AsyncClient(
-            base_url=str(settings.downstream_api_base_url),
+            base_url=str(settings.downstream_api_base_url or ""),
             timeout=settings.downstream_api_timeout_seconds,
             verify=ssl.create_default_context(cafile=settings.downstream_api_ca_bundle),
             trust_env=False,
             follow_redirects=False,
         ) as http:
-            yield DownstreamAPI(http)
+            yield ServerContext(DownstreamAPI(http), ActiveDirectory(settings))
 
     server = FastMCP(
         "MCP Adapter",

@@ -1,9 +1,8 @@
 # MCP Adapter
 
 A Python **Streamable HTTP** MCP server at `/mcp`, protected by Microsoft Entra
-access tokens, for calling a downstream REST API. Implement your API calls in
-`src/mcp_adapter/downstream.py` and register additional tools in
-`src/mcp_adapter/tools.py`.
+access tokens, with read-only tools for on-premises Active Directory over LDAPS.
+An optional downstream REST API adapter skeleton is also included.
 
 No public-cloud identity endpoints are hardcoded. Authentication is mandatory;
 this skeleton uses delegated user scopes, not app-only tokens. It uses the official
@@ -56,7 +55,13 @@ Set these values in `.env` (the example uses deliberately non-routable names):
 | `ENTRA_JWKS_CACHE_SECONDS` | Online JWKS cache lifetime, default 300 seconds |
 | `MCP_RESOURCE_URL` | Client-visible endpoint URL, ending in `/mcp` |
 | `MCP_HOST` / `MCP_PORT` | Bind address and port, default `127.0.0.1:8000` |
-| `DOWNSTREAM_API_BASE_URL` | Downstream REST API root, preferably ending in `/` |
+| `AD_SERVER` | Domain controller hostname matching its TLS certificate, not a URL |
+| `AD_PORT` | LDAPS port, default 636 |
+| `AD_BASE_DN` | Search base DN, e.g. `DC=internal,DC=example` |
+| `AD_BIND_USER` / `AD_BIND_PASSWORD` | Service account UPN or bind DN and password |
+| `AD_CA_BUNDLE` | Optional PEM trust bundle for the domain controller's certificate |
+| `AD_TIMEOUT_SECONDS` | LDAP connection and receive timeout, default 30 seconds |
+| `DOWNSTREAM_API_BASE_URL` | Optional downstream REST API root, preferably ending in `/` |
 | `DOWNSTREAM_API_TIMEOUT_SECONDS` | Downstream request timeout, default 30 seconds |
 | `DOWNSTREAM_API_CA_BUNDLE` | Optional PEM trust bundle for downstream HTTPS requests |
 
@@ -108,6 +113,34 @@ rotated key may be rejected until that cooldown ends. Fetches time out after fiv
 Unavailable keys reject the token;
 there is no fallback to another cloud or unsigned tokens. An internal CA bundle
 can be supplied without disabling TLS verification.
+
+## Active Directory tools
+
+Configure the four `AD_SERVER`, `AD_BASE_DN`, `AD_BIND_USER`, and
+`AD_BIND_PASSWORD` settings together. The server uses a simple bind over LDAPS;
+the domain controller must present a trusted certificate whose name matches
+`AD_SERVER`. Supply `AD_CA_BUNDLE` when the issuing CA is not in the system trust
+store. LDAP referrals are not followed. Use a dedicated account with only the
+directory read permissions needed, and keep its password out of source control.
+Neither Kerberos nor NTLM is required for this bind.
+
+* `get_ad_user(identity)` retrieves common user attributes.
+* `get_ad_user_attributes(identity, attributes)` retrieves the named LDAP
+  attributes, for example `["department", "title", "memberOf"]`. Omit
+  `attributes` to request all readable user attributes (`*`).
+
+`identity` is an exact sAMAccountName, userPrincipalName, or distinguished name
+within `AD_BASE_DN`. A missing or ambiguous identity is an error. Both tools return
+the distinguished name and an attribute map. Depending on the directory schema,
+attribute values may be single values or lists; binary values are represented as
+`{"base64": "..."}`. AD controls which attributes the service account can read;
+operational/constructed attributes may need to be explicitly requested. Use LDAP
+attribute names rather than PowerShell's computed property names.
+
+Every caller with the configured Entra scope can use these tools, and all directory
+queries run as the shared service account, not the caller. Restrict its permissions
+and access to this MCP server accordingly; this does not implement per-user AD
+authorization. No connection to a domain controller is made until a tool is called.
 
 ## Implement the tools
 
